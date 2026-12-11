@@ -1,0 +1,121 @@
+version: "3.8"
+
+services:
+  __APP_ID__:
+    # Official ezBookkeeping image
+    # (mayswind/ezbookkeeping on Docker Hub, the
+    # upstream author's own image; the GitHub owner
+    # is also mayswind), version-pinned to 2.2.0
+    # for amd64 and arm64 (verified from the
+    # Docker Hub API), not latest. ezBookkeeping
+    # is MIT licensed (upstream LICENSE bundled
+    # verbatim as upstream-LICENSE.txt); the
+    # ezBookkeeping name is a trademark of its
+    # owner (see the .lang, disclosed in all 26
+    # languages). It is a personal finance /
+    # bookkeeping web app in one container with
+    # an embedded SQLite database, so no external
+    # database is needed (MySQL/PostgreSQL are
+    # optional upstream alternatives, not used).
+    image: mayswind/ezbookkeeping:2.2.0
+    container_name: __APP_ID__
+    restart: unless-stopped
+    # The TOS data folder is mounted at
+    # /ezbookkeeping/data. It holds
+    # ezbookkeeping.ini (seeded on first start,
+    # see entrypoint), ezbookkeeping.db (the
+    # SQLite database) and storage/ (avatars,
+    # custom icons, transaction pictures). An
+    # empty folder is safe. Privacy: anyone who
+    # can read the app data folder can read your
+    # finance data and the config file including
+    # its secret_key; keep the folder private
+    # and back it up. Deleting the app data
+    # folder deletes all data stored there
+    # (disclosed in all 26 languages).
+    volumes:
+      - /Volume1/DockerAppData/__APP_ID__/data:/ezbookkeeping/data
+    # Web UI port only (8080 inside the
+    # container) at <NAS>:18564. Plain
+    # unencrypted HTTP holding personal finance
+    # data: trusted LAN only, never expose it
+    # to the internet (see the .lang).
+    ports:
+      - "18564:8080"
+    # Only the timezone and a loopback proxy
+    # bypass are set. No credential or secret is
+    # packaged: the entrypoint generates a
+    # random secret_key on first start (upstream
+    # falls back to a fixed known value when
+    # secret_key is unset, so seeding it is
+    # mandatory). No user account exists at
+    # first: open the app and register your
+    # account immediately after installing.
+    # Registration stays open until you close
+    # it: after registering, set
+    # enable_register = false in
+    # data/ezbookkeeping.ini in the app data
+    # folder and restart the app (verified
+    # live). OAuth2/OIDC login, AI/LLM features
+    # and the MCP server are off by default in
+    # the seeded config and only contact a
+    # provider you configure yourself.
+    # Exchange-rate lookup (European Central
+    # Bank by default) and OpenStreetMap map
+    # tiles are fetched when you use those
+    # features; SMTP mail and S3/MinIO/WebDAV
+    # storage only if you configure them in
+    # ezbookkeeping.ini (see the .lang).
+    environment:
+      - TZ=${TZ:-Asia/Shanghai}
+      - no_proxy=127.0.0.1,localhost
+    # The image's own unprivileged user
+    # (uid/gid 1000, set in the upstream
+    # Dockerfile); no root is needed because
+    # the wrapper only writes inside the data
+    # folder. No privileged mode, host
+    # networking or devices.
+    user: "1000:1000"
+    # First-start seeding wrapper: copy the
+    # upstream config template from the image
+    # into the data folder with a random
+    # 64-hex-character secret_key from
+    # /dev/urandom (mode 600), console-only
+    # logging, request logging off and local
+    # storage under data/storage/, then run the
+    # server with that config. An existing
+    # ezbookkeeping.ini is never overwritten,
+    # so your edits (for example closing
+    # registration) survive restarts and
+    # updates. $$ is compose escaping for a
+    # literal $ in the shell script.
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        set -e
+        mkdir -p /ezbookkeeping/data/storage
+        if [ ! -f /ezbookkeeping/data/ezbookkeeping.ini ]; then
+          umask 077
+          secret=$$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')
+          sed -e "s|^secret_key =.*|secret_key = $$secret|" -e "s|^mode = console file|mode = console|" -e "s|^log_request = true|log_request = false|" -e "s|^local_filesystem_path = storage/|local_filesystem_path = data/storage/|" /ezbookkeeping/conf/ezbookkeeping.ini > /ezbookkeeping/data/ezbookkeeping.ini
+          chmod 600 /ezbookkeeping/data/ezbookkeeping.ini
+        fi
+        exec /ezbookkeeping/ezbookkeeping server run --conf-path=/ezbookkeeping/data/ezbookkeeping.ini
+    healthcheck:
+      # Upstream ships no image HEALTHCHECK;
+      # /healthz.json is its own health endpoint
+      # (returns version/commit/status ok,
+      # verified live). busybox wget is in the
+      # image; proxy variables are unset first
+      # so the probe goes directly to loopback.
+      test: ["CMD-SHELL", "unset http_proxy https_proxy HTTP_PROXY HTTPS_PROXY; wget -q -O /dev/null http://127.0.0.1:8080/healthz.json || exit 1"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 30s
+
+x-app-meta:
+  web:
+    port: 18564
+    protocol: http
